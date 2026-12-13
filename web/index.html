@@ -60,6 +60,20 @@
 
 <div id="groups"></div>
 
+<details id="shipbox">
+  <summary>Send to Ship (GitHub)</summary>
+  <div class="ctl"><label><span>GitHub token</span><span></span></label>
+    <input type="text" id="ghToken" placeholder="github_pat_..." autocomplete="off" spellcheck="false" style="width:100%"></div>
+  <div class="ctl"><label><span>Repository</span><span></span></label>
+    <input type="text" id="ghRepo" autocomplete="off" spellcheck="false" style="width:100%"></div>
+  <div class="ctl"><label><span>Folder</span><span></span></label>
+    <input type="text" id="ghFolder" autocomplete="off" spellcheck="false" style="width:100%"></div>
+  <div class="ctl"><label><span>Branch</span><span></span></label>
+    <input type="text" id="ghBranch" autocomplete="off" spellcheck="false" style="width:100%"></div>
+  <div class="hint">Kept only on this phone. The token needs access to that repository only, with Contents: Read and write.
+    "Send to Ship" uploads the .ogg there as a commit: then Pull in GitHub Desktop.</div>
+</details>
+
 <details>
   <summary>My sounds</summary>
   <div class="saved" id="saved"></div>
@@ -74,6 +88,7 @@
   <div class="row" style="margin: 0">
     <button class="big" id="ogg">Export .ogg</button>
     <button id="wav">.wav</button>
+    <button id="ship">To Ship</button>
   </div>
   <div id="msg"></div>
 </div>
@@ -438,6 +453,11 @@ let oggEncoder = null;
 async function exportOgg() {
   try {
     say('Encoding…');
+    saveBytes(await encodeOgg(), fileName('ogg'), 'audio/ogg');
+  } catch (e) { say('Could not encode: ' + e.message); }
+}
+
+async function encodeOgg() {
     if (!oggEncoder) {
       const bin = atob(OGG_WASM_B64), wasm = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) wasm[i] = bin.charCodeAt(i);
@@ -451,8 +471,51 @@ async function exportOgg() {
     let size = 0; for (const x of parts) size += x.length;
     const bytes = new Uint8Array(size);
     let o = 0; for (const x of parts) { bytes.set(x, o); o += x.length; }
-    saveBytes(bytes, fileName('ogg'), 'audio/ogg');
-  } catch (e) { say('Could not encode: ' + e.message); }
+    return bytes;
+}
+
+// A web request. Inside the Android app it goes through the app (SFXAndroid.http), which has no
+// browser rules about other websites; in a browser it's a plain fetch.
+async function request(method, url, headers, body) {
+  if (window.SFXAndroid && window.SFXAndroid.http) {
+    const r = JSON.parse(window.SFXAndroid.http(method, url, JSON.stringify(headers), body || ''));
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => JSON.parse(r.body || '{}') };
+  }
+  return fetch(url, { method, headers, body });
+}
+
+// ---------- Send to Ship: the .ogg goes straight into a folder of a GitHub repository ----------
+// GitHub's "contents" API: one PUT with the file as base64 makes a commit. If the file is already
+// there, GitHub wants its "sha" (its id) so it knows we mean to replace it: we ask for it first.
+const GH_KEYS = { ghToken: '', ghRepo: 'EnricoLabarile/ship', ghFolder: 'Audio/SFX', ghBranch: 'main' };
+function ghSetting(id) { return (document.getElementById(id).value || '').trim(); }
+function loadGhSettings() {
+  for (const id in GH_KEYS) {
+    const el = document.getElementById(id);
+    el.value = localStorage.getItem('sfx.' + id) || GH_KEYS[id];
+    el.addEventListener('change', () => localStorage.setItem('sfx.' + id, el.value.trim()));
+  }
+}
+async function sendToShip() {
+  const token = ghSetting('ghToken'), repo = ghSetting('ghRepo'), branch = ghSetting('ghBranch') || 'main';
+  const folder = ghSetting('ghFolder').replace(/^\/+|\/+$/g, '');
+  if (!token) { document.getElementById('shipbox').open = true; say('Paste a GitHub token in "Send to Ship" first'); return; }
+  const name = fileName('ogg'), path = (folder ? folder + '/' : '') + name;
+  const url = 'https://api.github.com/repos/' + repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/');
+  const headers = { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' };
+  try {
+    say('Encoding…');
+    const bytes = await encodeOgg();
+    say('Sending to ' + repo + '…');
+    let sha;
+    const old = await request('GET', url + '?ref=' + encodeURIComponent(branch), headers);
+    if (old.ok) sha = (await old.json()).sha;
+    const body = { message: 'Sound ' + name + ' (from SFX Maker)', content: toBase64(bytes), branch };
+    if (sha) body.sha = sha;
+    const res = await request('PUT', url, headers, JSON.stringify(body));
+    if (res.ok) say((sha ? 'Replaced ' : 'Sent ') + path + ' to ' + repo + '. Pull it in GitHub Desktop.');
+    else say('GitHub said ' + res.status + ': ' + ((await res.json().catch(() => ({}))).message || 'error'));
+  } catch (e) { say('Could not send: ' + e.message + ' (internet?)'); }
 }
 
 function exportWav() {
@@ -495,12 +558,14 @@ document.getElementById('undo').onclick = () => { if (history.length) { P = JSON
 document.getElementById('auto').onclick = (e) => { autoPlay = !autoPlay; e.target.classList.toggle('on', autoPlay); };
 document.getElementById('ogg').onclick = exportOgg;
 document.getElementById('wav').onclick = exportWav;
+document.getElementById('ship').onclick = sendToShip;
 document.getElementById('save').onclick = () => {
   const n = (nameField.value || 'sound').trim(), l = savedList();
   l[n] = P; localStorage.setItem('sfx.saved', JSON.stringify(l)); showSaved(); say('Kept "' + n + '" in My sounds');
 };
 
 buildControls();
+loadGhSettings();
 refresh();
 showSaved();
 </script>

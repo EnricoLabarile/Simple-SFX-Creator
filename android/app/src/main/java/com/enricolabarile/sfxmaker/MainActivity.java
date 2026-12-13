@@ -14,7 +14,15 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 
 /**
  * The whole app: one WebView showing web/index.html (the sound maker), copied into the APK's
@@ -60,6 +68,37 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "Could not save: " + e.getMessage();
             }
+        }
+
+        /**
+         * A web request for the page (sending a sound to GitHub). Runs on the bridge's own thread, so it
+         * may wait for the network. Returns {"status": n, "body": "..."} as text.
+         */
+        @JavascriptInterface
+        public String http(String method, String url, String headersJson, String body) {
+            JSONObject result = new JSONObject();
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setRequestMethod(method);
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                JSONObject h = new JSONObject(headersJson);
+                for (Iterator<String> it = h.keys(); it.hasNext(); ) { String k = it.next(); c.setRequestProperty(k, h.getString(k)); }
+                if (body != null && !body.isEmpty()) {
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    try (OutputStream out = c.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
+                }
+                int status = c.getResponseCode();
+                InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                if (in != null) { byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) buf.write(b, 0, n); in.close(); }
+                result.put("status", status);
+                result.put("body", buf.toString("UTF-8"));
+            } catch (Exception e) {
+                try { result.put("status", 0); result.put("body", "{\"message\":\"" + e.getClass().getSimpleName() + "\"}"); } catch (Exception ignored) { }
+            }
+            return result.toString();
         }
     }
 
