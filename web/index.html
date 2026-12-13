@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>SFX Maker</title>
+<style>
+  :root { --paper: #ebe7dc; --ink: #1b1a17; --mid: #8a867c; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.3 ui-monospace, "Courier New", monospace; }
+  body { padding: calc(10px + env(safe-area-inset-top)) 12px calc(130px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 18px; margin: 0 0 8px; letter-spacing: 1px; }
+  canvas#wave { width: 100%; height: 90px; display: block; border: 2px solid var(--ink);
+    background: var(--paper); image-rendering: pixelated; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  button { font: inherit; color: var(--ink); background: var(--paper); border: 2px solid var(--ink);
+    padding: 7px 10px; border-radius: 0; box-shadow: 3px 3px 0 var(--ink); }
+  button:active, button.on { background: var(--ink); color: var(--paper); }
+  button.big { font-size: 20px; padding: 12px; flex: 1; }
+  .chips button { padding: 5px 8px; font-size: 13px; box-shadow: 2px 2px 0 var(--ink); }
+  details { border: 2px solid var(--ink); margin: 10px 0; box-shadow: 3px 3px 0 var(--ink); }
+  summary { padding: 8px 10px; font-weight: bold; cursor: pointer; }
+  details[open] summary { border-bottom: 2px dashed var(--ink); }
+  .ctl { padding: 6px 10px; }
+  .ctl label { display: flex; justify-content: space-between; font-size: 13px; }
+  .ctl label span:last-child { color: var(--mid); }
+  input[type=range] { width: 100%; accent-color: var(--ink); height: 28px; margin: 0; }
+  input[type=text] { font: inherit; border: 2px solid var(--ink); background: var(--paper); color: var(--ink);
+    padding: 7px; flex: 1; min-width: 0; border-radius: 0; }
+  .waves { padding: 6px 10px; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--paper); border-top: 2px solid var(--ink);
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+  #msg { font-size: 12px; min-height: 16px; color: var(--ink); }
+  .saved { padding: 6px 10px; }
+  .saved div { display: flex; gap: 6px; margin: 4px 0; align-items: center; }
+  .saved div span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .hint { font-size: 12px; color: var(--mid); padding: 0 10px 8px; }
+</style>
+</head>
+<body>
+<h1>SFX MAKER</h1>
+<canvas id="wave" width="360" height="90"></canvas>
+
+<div class="row">
+  <button class="big" id="play">&#9654; Play</button>
+</div>
+<div class="row">
+  <button id="random">Random</button>
+  <button id="mutate">Mutate</button>
+  <button id="undo">Undo</button>
+  <button id="auto" class="on">Play on change</button>
+</div>
+
+<details open>
+  <summary>Presets</summary>
+  <div class="row chips" id="presets" style="padding: 0 8px 6px"></div>
+</details>
+
+<div id="groups"></div>
+
+<details>
+  <summary>My sounds</summary>
+  <div class="saved" id="saved"></div>
+  <div class="hint">Save keeps the sliders here on the phone, so you can come back and tweak a sound.</div>
+</details>
+
+<div id="bar">
+  <div class="row" style="margin: 0 0 6px">
+    <input type="text" id="name" value="sound_01" autocomplete="off" spellcheck="false">
+    <button id="save">Save</button>
+  </div>
+  <div class="row" style="margin: 0">
+    <button class="big" id="ogg">Export .ogg</button>
+    <button id="wav">.wav</button>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<script src="encoder.min.js"></script>
+<script src="ogg_wasm.js"></script>
+<script>
+// =====================================================================================
+// SFX Maker: makes short lo-fi sound effects in code, the same way the Sail prototypes'
+// sounds were made: a TONE that slides in pitch + a burst of filtered NOISE, each with its
+// own fade, then CRUNCH (soft distortion, fewer bits, a lower sample rate).
+// Everything is worked out sample by sample in plain JavaScript (no Web Audio graph), so
+// the sound you hear is exactly the sound you export.
+// =====================================================================================
+
+const RATE = 44100;
+
+// ---------- The sliders: one entry per setting ----------
+// key = the name in the settings, min/max = the range, log = slider moves on a log scale
+// (for frequencies and times), digits = decimals shown.
+const GROUPS = [
+  { title: 'Overall', open: true, items: [
+    { key: 'len',    label: 'Length',  min: 0.03, max: 3,    log: true, unit: 's', digits: 2 },
+    { key: 'vol',    label: 'Volume',  min: 0,    max: 1,    unit: '',  digits: 2 },
+    { key: 'pitch',  label: 'Pitch (everything)', min: 0.25, max: 4, log: true, unit: 'x', digits: 2 },
+  ]},
+  { title: 'Tone', open: true, waves: true, items: [
+    { key: 'tone',   label: 'Level',        min: 0,    max: 2,    unit: '',   digits: 2 },
+    { key: 'f0',     label: 'Start pitch',  min: 20,   max: 4000, log: true, unit: 'Hz', digits: 0 },
+    { key: 'f1',     label: 'End pitch',    min: 20,   max: 4000, log: true, unit: 'Hz', digits: 0 },
+    { key: 'slide',  label: 'Slide time',   min: 0.003, max: 2,   log: true, unit: 's', digits: 3 },
+    { key: 'jump',   label: 'Jump (note change)', min: 0.25, max: 4, log: true, unit: 'x', digits: 2 },
+    { key: 'jumpAt', label: 'Jump at',      min: 0.01, max: 1.5,  log: true, unit: 's', digits: 2 },
+    { key: 'harm',   label: 'Overtones',    min: 0,    max: 1,    unit: '',   digits: 2 },
+    { key: 'vib',    label: 'Wobble depth', min: 0,    max: 4,    unit: 'st', digits: 2 },
+    { key: 'vibRate',label: 'Wobble speed', min: 0.5,  max: 40,   log: true, unit: 'Hz', digits: 1 },
+    { key: 'atk',    label: 'Attack',       min: 0.0005, max: 1,  log: true, unit: 's', digits: 3 },
+    { key: 'dec',    label: 'Decay',        min: 0.005, max: 3,   log: true, unit: 's', digits: 3 },
+  ]},
+  { title: 'Noise', open: false, ntypes: true, items: [
+    { key: 'noise',  label: 'Level',        min: 0,    max: 3,    unit: '',   digits: 2 },
+    { key: 'nf0',    label: 'Start filter', min: 40,   max: 12000, log: true, unit: 'Hz', digits: 0 },
+    { key: 'nf1',    label: 'End filter',   min: 40,   max: 12000, log: true, unit: 'Hz', digits: 0 },
+    { key: 'nSlide', label: 'Filter slide time', min: 0.003, max: 2, log: true, unit: 's', digits: 3 },
+    { key: 'nQ',     label: 'Resonance',    min: 0.3,  max: 12,   log: true, unit: '', digits: 2 },
+    { key: 'grain',  label: 'Grain (rougher noise)', min: 0, max: 1, unit: '', digits: 2 },
+    { key: 'nAtk',   label: 'Attack',       min: 0.0005, max: 1,  log: true, unit: 's', digits: 3 },
+    { key: 'nDec',   label: 'Decay',        min: 0.003, max: 3,   log: true, unit: 's', digits: 3 },
+  ]},
+  { title: 'Repeat', open: false, items: [
+    { key: 'reps',   label: 'Repeats',      min: 1,    max: 8,    step: 1, unit: '', digits: 0 },
+    { key: 'gap',    label: 'Gap',          min: 0.005, max: 0.5, log: true, unit: 's', digits: 3 },
+    { key: 'repFall',label: 'Each repeat quieter', min: 0.2, max: 1, unit: 'x', digits: 2 },
+    { key: 'repPitch',label: 'Each repeat pitch', min: 0.5, max: 2, log: true, unit: 'x', digits: 2 },
+  ]},
+  { title: 'Crunch', open: true, items: [
+    { key: 'drive',  label: 'Drive (distortion)', min: 0, max: 10, unit: '', digits: 1 },
+    { key: 'bits',   label: 'Bits',         min: 2,    max: 16,   step: 1, unit: '', digits: 0 },
+    { key: 'crush',  label: 'Sample rate down', min: 1, max: 32, step: 1, unit: 'x', digits: 0 },
+    { key: 'lp',     label: 'Muffle (low-pass)', min: 200, max: 20000, log: true, unit: 'Hz', digits: 0 },
+  ]},
+];
+const WAVES = ['sine', 'triangle', 'square', 'saw'];
+const NTYPES = ['low', 'band', 'high'];
+
+// ---------- Presets: starting points ----------
+// The first ones copy the Sail sounds' recipes (art_src/audio/*.py).
+const BASE = {
+  len: 0.5, vol: 0.8, pitch: 1,
+  tone: 1, wave: 'sine', f0: 440, f1: 440, slide: 0.1, jump: 1, jumpAt: 0.1, harm: 0, vib: 0, vibRate: 6,
+  atk: 0.002, dec: 0.15,
+  noise: 0, nType: 'band', nf0: 1000, nf1: 1000, nSlide: 0.1, nQ: 1, grain: 0, nAtk: 0.001, nDec: 0.05,
+  reps: 1, gap: 0.07, repFall: 0.8, repPitch: 1,
+  drive: 1, bits: 16, crush: 1, lp: 20000, seed: 1,
+};
+const PRESETS = {
+  bump:      { len: 0.55, f0: 150, f1: 75, slide: 0.05, harm: 0.4, dec: 0.09, noise: 2, nType: 'band', nf0: 700, nf1: 700, nQ: 1.2, nDec: 0.025, drive: 1.8 },
+  splash:    { len: 0.6, tone: 0.6, f0: 75, f1: 48, slide: 0.08, dec: 0.08, atk: 0.025, noise: 1.2, nType: 'low', nf0: 900, nf1: 120, nSlide: 0.15, nAtk: 0.035, nDec: 0.18, drive: 1.5 },
+  explosion: { len: 1.6, f0: 80, f1: 28, slide: 0.3, dec: 0.5, harm: 0.5, noise: 1.4, nType: 'low', nf0: 3000, nf1: 150, nSlide: 0.35, nDec: 0.45, grain: 0.4, drive: 5, bits: 10 },
+  hurt:      { len: 0.42, f0: 110, f1: 55, slide: 0.1, dec: 0.12, harm: 0.3, noise: 1.5, nType: 'band', nf0: 3000, nf1: 2000, nQ: 0.8, nDec: 0.012, reps: 4, gap: 0.013, repFall: 0.85, drive: 2.5 },
+  monster:   { len: 1.1, wave: 'saw', f0: 110, f1: 38, slide: 0.5, vib: 1.5, vibRate: 9, dec: 0.5, noise: 0.6, nType: 'low', nf0: 400, nf1: 200, nDec: 0.4, grain: 0.6, drive: 3, lp: 3000 },
+  click:     { len: 0.08, f0: 170, f1: 130, slide: 0.02, dec: 0.02, noise: 0.5, nType: 'high', nf0: 3000, nf1: 3000, nDec: 0.006, drive: 1 },
+  equip:     { len: 0.2, f0: 900, f1: 700, slide: 0.01, dec: 0.012, tone: 0.6, noise: 1.2, nType: 'high', nf0: 2500, nf1: 2500, nDec: 0.01, reps: 2, gap: 0.07, repFall: 0.9, drive: 2 },
+  pickup:    { len: 0.25, wave: 'square', f0: 660, f1: 660, jump: 1.5, jumpAt: 0.07, dec: 0.12, tone: 0.7, drive: 0.5, bits: 8 },
+  coin:      { len: 0.4, wave: 'square', f0: 988, f1: 988, jump: 1.335, jumpAt: 0.08, dec: 0.25, tone: 0.6, bits: 6, crush: 2 },
+  blip:      { len: 0.05, f0: 240, f1: 240, harm: 0.2, dec: 0.03, atk: 0.003, drive: 0.5 },
+  zap:       { len: 0.25, wave: 'square', f0: 1200, f1: 180, slide: 0.08, dec: 0.15, tone: 0.6, bits: 6 },
+  powerup:   { len: 0.6, wave: 'square', f0: 250, f1: 1000, slide: 0.25, vib: 0.4, vibRate: 14, dec: 0.5, tone: 0.6, bits: 7, crush: 2 },
+  whoosh:    { len: 0.6, tone: 0, noise: 1.5, nType: 'band', nf0: 300, nf1: 2500, nSlide: 0.3, nQ: 2, nAtk: 0.25, nDec: 0.15, drive: 0.5 },
+  thud:      { len: 0.4, f0: 90, f1: 45, slide: 0.06, dec: 0.12, harm: 0.2, noise: 0.5, nType: 'low', nf0: 500, nf1: 200, nDec: 0.05, drive: 2, lp: 2000 },
+};
+
+// ---------- The current settings and the undo list ----------
+let P = Object.assign({}, BASE, PRESETS.bump);
+let history = [];
+function remember() { history.push(JSON.stringify(P)); if (history.length > 60) history.shift(); }
+
+// ---------- A seeded random number maker, so the same settings always give the same noise ----------
+function makeRandom(seed) {
+  let s = (seed * 2654435761) >>> 0 || 1;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
+
+// ---------- A state-variable filter: low / band / high pass, its cutoff can change every sample ----------
+function makeFilter() {
+  let ic1 = 0, ic2 = 0;
+  return (x, cutoff, q, type) => {
+    const fc = Math.min(cutoff, RATE * 0.45);
+    const g = Math.tan(Math.PI * fc / RATE), k = 1 / q;
+    const a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    const v3 = x - ic2, v1 = a1 * ic1 + a2 * v3, v2 = ic2 + a2 * ic1 + a3 * v3;
+    ic1 = 2 * v1 - ic1; ic2 = 2 * v2 - ic2;
+    if (type === 'low') return v2;
+    if (type === 'band') return v1;
+    return x - k * v1 - v2;               // high
+  };
+}
+
+// A value going from a to b, getting there with time constant tau (fast at first, slowing down).
+function glide(a, b, t, tau) { return b + (a - b) * Math.exp(-t / tau); }
+
+// A fade: rises over atk, then dies away with time constant dec.
+function envelope(t, atk, dec) { return t < atk ? t / atk : Math.exp(-(t - atk) / dec); }
+
+// One wave shape at a phase (0..1).
+function waveAt(shape, ph, harm) {
+  const x = ph - Math.floor(ph);
+  let v;
+  if (shape === 'sine') v = Math.sin(2 * Math.PI * x);
+  else if (shape === 'triangle') v = 1 - 4 * Math.abs(x - 0.5);
+  else if (shape === 'square') v = x < 0.5 ? 1 : -1;
+  else v = 2 * x - 1;                    // saw
+  if (harm > 0) v += harm * (0.5 * Math.sin(4 * Math.PI * x) + 0.3 * Math.sin(6 * Math.PI * x));
+  return v;
+}
+
+// ---------- One hit of the sound (the repeats add copies of it) ----------
+function renderHit(p, out, start, gain, pitchMul, rnd) {
+  const n = Math.floor(p.len * RATE);
+  const filt = makeFilter();
+  let phase = 0, held = 0, holdLeft = 0;
+  for (let i = 0; i < n && start + i < out.length; i++) {
+    const t = i / RATE;
+    let s = 0;
+    // the tone
+    if (p.tone > 0) {
+      let f = glide(p.f0, p.f1, t, p.slide) * p.pitch * pitchMul;
+      if (p.jump !== 1 && t >= p.jumpAt) f *= p.jump;
+      if (p.vib > 0) f *= Math.pow(2, p.vib / 12 * Math.sin(2 * Math.PI * p.vibRate * t));
+      phase += f / RATE;
+      s += p.tone * waveAt(p.wave, phase, p.harm) * envelope(t, p.atk, p.dec);
+    }
+    // the noise (grain: each random value is held for a few samples, a rougher, lower hiss)
+    if (p.noise > 0) {
+      if (holdLeft <= 0) { held = rnd() * 2 - 1; holdLeft = 1 + Math.floor(p.grain * p.grain * 40); }
+      holdLeft--;
+      const fc = glide(p.nf0, p.nf1, t, p.nSlide) * p.pitch * pitchMul;
+      s += p.noise * filt(held, fc, p.nQ, p.nType) * envelope(t, p.nAtk, p.nDec);
+    }
+    // a 5 ms fade at the very end, so it never stops with a click
+    const left = (n - i) / RATE;
+    if (left < 0.005) s *= left / 0.005;
+    out[start + i] += s * gain;
+  }
+}
+
+// ---------- The whole sound: hits, then the crunch ----------
+function render(p) {
+  const total = p.len + p.gap * (p.reps - 1);
+  const out = new Float32Array(Math.max(1, Math.floor(total * RATE)));
+  const rnd = makeRandom(p.seed);
+  let gain = 1, pm = 1;
+  for (let r = 0; r < p.reps; r++) {
+    renderHit(p, out, Math.floor(r * p.gap * RATE), gain, pm, rnd);
+    gain *= p.repFall; pm *= p.repPitch;
+  }
+  // drive: tanh is a soft distortion, it squashes the loud parts and adds "body" (the Sail sounds use it)
+  if (p.drive > 0) { const d = 1 + p.drive; for (let i = 0; i < out.length; i++) out[i] = Math.tanh(d * out[i]); }
+  // muffle: a low-pass over everything
+  if (p.lp < 19000) { const f = makeFilter(); for (let i = 0; i < out.length; i++) out[i] = f(out[i], p.lp, 0.707, 'low'); }
+  // loudness: the loudest point at the volume
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+  if (peak > 0) { const k = p.vol / peak; for (let i = 0; i < out.length; i++) out[i] *= k; }
+  // sample rate down: keep one value every `crush` samples (the "old console" grit)
+  if (p.crush > 1) { let h = 0; for (let i = 0; i < out.length; i++) { if (i % p.crush === 0) h = out[i]; out[i] = h; } }
+  // bits: round every value to fewer steps (16 = clean, 4 = very crunchy)
+  if (p.bits < 16) { const steps = Math.pow(2, p.bits - 1); for (let i = 0; i < out.length; i++) out[i] = Math.round(out[i] * steps) / steps; }
+  return out;
+}
+
+// ---------- Playing it ----------
+let audio = null, playing = null;
+function play() {
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === 'suspended') audio.resume();
+  const data = render(P);
+  drawWave(data);
+  const buf = audio.createBuffer(1, data.length, RATE);
+  buf.copyToChannel(data, 0);
+  if (playing) try { playing.stop(); } catch (e) {}
+  playing = audio.createBufferSource();
+  playing.buffer = buf;
+  playing.connect(audio.destination);
+  playing.start();
+}
+
+function drawWave(data) {
+  const c = document.getElementById('wave'), g = c.getContext('2d');
+  c.width = c.clientWidth; c.height = c.clientHeight;
+  const w = c.width, h = c.height;
+  g.fillStyle = '#ebe7dc'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#1b1a17';
+  for (let x = 0; x < w; x++) {
+    const a = Math.floor(x / w * data.length), b = Math.max(a + 1, Math.floor((x + 1) / w * data.length));
+    let lo = 0, hi = 0;
+    for (let i = a; i < b && i < data.length; i++) { lo = Math.min(lo, data[i]); hi = Math.max(hi, data[i]); }
+    const y0 = Math.floor(h / 2 - hi * h / 2), y1 = Math.ceil(h / 2 - lo * h / 2);
+    g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+  }
+}
+
+// ---------- The controls on the page ----------
+const sliders = {};
+function toSlider(it, v) { return it.log ? Math.log(v / it.min) / Math.log(it.max / it.min) * 1000 : (v - it.min) / (it.max - it.min) * 1000; }
+function fromSlider(it, s) {
+  let v = it.log ? it.min * Math.pow(it.max / it.min, s / 1000) : it.min + (it.max - it.min) * s / 1000;
+  if (it.step) v = Math.round(v / it.step) * it.step;
+  return v;
+}
+function showValue(it) { sliders[it.key].val.textContent = P[it.key].toFixed(it.digits) + ' ' + it.unit; }
+
+function buildControls() {
+  const box = document.getElementById('groups');
+  for (const grp of GROUPS) {
+    const d = document.createElement('details');
+    d.open = grp.open;
+    d.innerHTML = '<summary>' + grp.title + '</summary>';
+    if (grp.waves || grp.ntypes) {
+      const row = document.createElement('div');
+      row.className = 'row chips waves';
+      const list = grp.waves ? WAVES : NTYPES, key = grp.waves ? 'wave' : 'nType';
+      for (const name of list) {
+        const b = document.createElement('button');
+        b.textContent = name; b.dataset.key = key; b.dataset.val = name;
+        b.onclick = () => { remember(); P[key] = name; refresh(); changed(); };
+        row.appendChild(b);
+      }
+      d.appendChild(row);
+    }
+    for (const it of grp.items) {
+      const c = document.createElement('div');
+      c.className = 'ctl';
+      c.innerHTML = '<label><span>' + it.label + '</span><span></span></label>';
+      const r = document.createElement('input');
+      r.type = 'range'; r.min = 0; r.max = 1000; r.step = 1;
+      r.addEventListener('pointerdown', remember);
+      r.addEventListener('input', () => { P[it.key] = fromSlider(it, +r.value); showValue(it); });
+      r.addEventListener('change', changed);
+      c.appendChild(r);
+      d.appendChild(c);
+      sliders[it.key] = { input: r, val: c.querySelector('label span:last-child'), it };
+    }
+    box.appendChild(d);
+  }
+  const pr = document.getElementById('presets');
+  for (const name in PRESETS) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.onclick = () => { remember(); P = Object.assign({}, BASE, PRESETS[name]); nameField.value = name + '_01'; refresh(); play(); };
+    pr.appendChild(b);
+  }
+}
+
+function refresh() {
+  for (const k in sliders) { const s = sliders[k]; s.input.value = toSlider(s.it, P[k]); showValue(s.it); }
+  document.querySelectorAll('button[data-key]').forEach(b => b.classList.toggle('on', P[b.dataset.key] === b.dataset.val));
+  drawWave(render(P));
+}
+
+let autoPlay = true;
+function changed() { if (autoPlay) play(); else drawWave(render(P)); }
+
+// ---------- Random and Mutate ----------
+function randomSound() {
+  remember();
+  const names = Object.keys(PRESETS);
+  P = Object.assign({}, BASE, PRESETS[names[Math.floor(Math.random() * names.length)]]);
+  mutateBy(0.5);
+}
+function mutateBy(amount) {
+  for (const k in sliders) {
+    const it = sliders[k].it;
+    if (k === 'vol' || k === 'len' || k === 'reps' || k === 'pitch') continue;
+    if (Math.random() > 0.5) continue;
+    const s = toSlider(it, P[k]) + (Math.random() * 2 - 1) * 1000 * amount * 0.35;
+    P[k] = fromSlider(it, Math.max(0, Math.min(1000, s)));
+  }
+  if (Math.random() < amount * 0.4) P.wave = WAVES[Math.floor(Math.random() * WAVES.length)];
+  P.seed = Math.floor(Math.random() * 1e6);
+}
+
+// ---------- Exporting ----------
+const nameField = document.getElementById('name');
+function fileName(ext) {
+  const n = (nameField.value || 'sound').trim().replace(/[^A-Za-z0-9_\-]+/g, '_');
+  return n + '.' + ext;
+}
+function say(text) { document.getElementById('msg').textContent = text; }
+
+function toBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function saveBytes(bytes, name, mime) {
+  if (window.SFXAndroid) {                       // inside the Android app: it writes the file into Download/
+    say(window.SFXAndroid.save(name, toBase64(bytes), mime));
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));   // in a browser: a download
+  const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  say('Saved ' + name);
+}
+
+let oggEncoder = null;
+async function exportOgg() {
+  try {
+    say('Encoding…');
+    if (!oggEncoder) {
+      const bin = atob(OGG_WASM_B64), wasm = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) wasm[i] = bin.charCodeAt(i);
+      oggEncoder = await WasmMediaEncoder.createEncoder('audio/ogg', wasm);
+    }
+    oggEncoder.configure({ sampleRate: RATE, channels: 1, vbrQuality: 6 });
+    const data = render(P);
+    const parts = [];
+    const first = oggEncoder.encode([data]); parts.push(first.slice());
+    const last = oggEncoder.finalize(); parts.push(last.slice());
+    let size = 0; for (const x of parts) size += x.length;
+    const bytes = new Uint8Array(size);
+    let o = 0; for (const x of parts) { bytes.set(x, o); o += x.length; }
+    saveBytes(bytes, fileName('ogg'), 'audio/ogg');
+  } catch (e) { say('Could not encode: ' + e.message); }
+}
+
+function exportWav() {
+  const data = render(P), n = data.length;
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, data[i])) * 32767, true);
+  saveBytes(new Uint8Array(buf), fileName('wav'), 'audio/wav');
+}
+
+// ---------- My sounds (kept in the phone's storage) ----------
+function savedList() { try { return JSON.parse(localStorage.getItem('sfx.saved') || '{}'); } catch (e) { return {}; } }
+function showSaved() {
+  const box = document.getElementById('saved'), list = savedList();
+  box.innerHTML = '';
+  const names = Object.keys(list).sort();
+  if (!names.length) box.innerHTML = '<div><span>Nothing saved yet.</span></div>';
+  for (const n of names) {
+    const row = document.createElement('div');
+    row.innerHTML = '<span></span>';
+    row.firstChild.textContent = n;
+    const load = document.createElement('button'); load.textContent = 'Load';
+    load.onclick = () => { remember(); P = Object.assign({}, BASE, list[n]); nameField.value = n; refresh(); play(); };
+    const del = document.createElement('button'); del.textContent = 'X';
+    del.onclick = () => { const l = savedList(); delete l[n]; localStorage.setItem('sfx.saved', JSON.stringify(l)); showSaved(); };
+    row.appendChild(load); row.appendChild(del);
+    box.appendChild(row);
+  }
+}
+
+// ---------- Buttons ----------
+document.getElementById('play').onclick = play;
+document.getElementById('random').onclick = () => { randomSound(); refresh(); play(); };
+document.getElementById('mutate').onclick = () => { remember(); mutateBy(0.15); refresh(); play(); };
+document.getElementById('undo').onclick = () => { if (history.length) { P = JSON.parse(history.pop()); refresh(); play(); } };
+document.getElementById('auto').onclick = (e) => { autoPlay = !autoPlay; e.target.classList.toggle('on', autoPlay); };
+document.getElementById('ogg').onclick = exportOgg;
+document.getElementById('wav').onclick = exportWav;
+document.getElementById('save').onclick = () => {
+  const n = (nameField.value || 'sound').trim(), l = savedList();
+  l[n] = P; localStorage.setItem('sfx.saved', JSON.stringify(l)); showSaved(); say('Kept "' + n + '" in My sounds');
+};
+
+buildControls();
+refresh();
+showSaved();
+</script>
+</body>
+</html>

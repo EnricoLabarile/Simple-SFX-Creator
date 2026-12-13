@@ -1,0 +1,24 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The workflow passes -PversionCode=<run number>; 1 when built by hand.
+def buildNumber = (project.findProperty('versionCode') ?: '1').toString().toInteger()
+
+android {
+    namespace 'com.enricolabarile.sfxmaker'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.enricolabarile.sfxmaker'
+        minSdk 29          // Android 10+: saving into Download/ needs no permission there
+        targetSdk 35
+        versionCode buildNumber   // a higher number every build, so a new APK installs over the old one
+        versionName "sfx-${buildNumber}"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
