@@ -493,7 +493,7 @@ function loadGhSettings() {
   for (const id in GH_KEYS) {
     const el = document.getElementById(id);
     el.value = localStorage.getItem('sfx.' + id) || GH_KEYS[id];
-    el.addEventListener('change', () => localStorage.setItem('sfx.' + id, el.value.trim()));
+    el.addEventListener('input', () => localStorage.setItem('sfx.' + id, el.value.trim()));   // saved at every letter typed or pasted
   }
 }
 async function sendToShip() {
