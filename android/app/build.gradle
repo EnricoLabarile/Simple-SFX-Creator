@@ -17,6 +17,21 @@ android {
         versionName "sfx-${buildNumber}"
     }
 
+    // One fixed key, kept in the repo (android/app/sfx_maker.keystore), so every build is signed the same
+    // way and Android lets a new APK install over the old one. (Before, the key lived in the Actions cache
+    // and a new one was made when the cache missed: then Android refused the update.)
+    signingConfigs {
+        fixed {
+            storeFile file('sfx_maker.keystore')
+            storePassword 'android'
+            keyAlias 'sfxmaker'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.fixed }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
