@@ -35,6 +35,7 @@
   .saved { padding: 6px 10px; }
   .saved div { display: flex; gap: 6px; margin: 4px 0; align-items: center; }
   .saved div span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .ctl.drag { background: #d8d3c4; }
   .hint { font-size: 12px; color: var(--mid); padding: 0 10px 8px; }
 </style>
 </head>
@@ -329,9 +330,10 @@ function buildControls() {
       c.innerHTML = '<label><span>' + it.label + '</span><span></span></label>';
       const r = document.createElement('input');
       r.type = 'range'; r.min = 0; r.max = 1000; r.step = 1;
-      r.addEventListener('pointerdown', remember);
-      r.addEventListener('input', () => { P[it.key] = fromSlider(it, +r.value); showValue(it); });
-      r.addEventListener('change', changed);
+      // The slider never takes the finger directly: the row decides first whether it's a scroll
+      // (finger going up/down: the page scrolls, nothing changes) or a drag (finger going sideways).
+      r.style.pointerEvents = 'none';
+      dragSideways(c, r, it);
       c.appendChild(r);
       d.appendChild(c);
       sliders[it.key] = { input: r, val: c.querySelector('label span:last-child'), it };
@@ -345,6 +347,37 @@ function buildControls() {
     b.onclick = () => { remember(); P = Object.assign({}, BASE, PRESETS[name]); nameField.value = name + '_01'; refresh(); play(); };
     pr.appendChild(b);
   }
+}
+
+// A slider row: a sideways drag changes the value (relative, so it never jumps where the finger lands),
+// a mostly up/down move is left to the page to scroll; letting go after a change plays the sound.
+const DRAG_START = 10;        // px the finger must move before we decide scroll or drag
+function dragSideways(row, r, it) {
+  row.style.touchAction = 'pan-y';          // the browser handles vertical scrolling itself
+  let id = null, x0 = 0, y0 = 0, v0 = 0, dragging = false;
+  row.addEventListener('pointerdown', (e) => {
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; v0 = +r.value; dragging = false;
+  });
+  row.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    if (!dragging) {
+      if (Math.abs(dy) > DRAG_START && Math.abs(dy) > Math.abs(dx)) { id = null; return; }   // a scroll
+      if (Math.abs(dx) < DRAG_START) return;
+      dragging = true; remember(); row.setPointerCapture(id); row.classList.add('drag');
+      x0 = e.clientX;                                       // start counting from here: no jump
+    }
+    const width = r.getBoundingClientRect().width || 1;
+    r.value = Math.max(0, Math.min(1000, v0 + (e.clientX - x0) / width * 1000));
+    P[it.key] = fromSlider(it, +r.value); showValue(it);
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = null; row.classList.remove('drag');
+    if (dragging) { dragging = false; changed(); }
+  };
+  row.addEventListener('pointerup', end);
+  row.addEventListener('pointercancel', end);
 }
 
 function refresh() {
