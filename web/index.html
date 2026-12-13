@@ -51,6 +51,7 @@
   <button id="mutate">Mutate</button>
   <button id="undo">Undo</button>
   <button id="auto" class="on">Play on change</button>
+  <button id="loop">Loop</button>
 </div>
 
 <details open>
@@ -119,30 +120,35 @@ const GROUPS = [
     { key: 'tone',   label: 'Level',        min: 0,    max: 2,    unit: '',   digits: 2 },
     { key: 'f0',     label: 'Start pitch',  min: 20,   max: 4000, unit: 'Hz', digits: 0 },
     { key: 'f1',     label: 'End pitch',    min: 20,   max: 4000, unit: 'Hz', digits: 0 },
-    { key: 'slide',  label: 'Slide time',   min: 0.003, max: 10,   unit: 's', digits: 3 },
-    { key: 'jump',   label: 'Jump (note change)', min: 0.25, max: 4, unit: 'x', digits: 2 },
-    { key: 'jumpAt', label: 'Jump at',      min: 0.01, max: 10,  unit: 's', digits: 2 },
+    { key: 'slide',  label: 'Slide time',   min: 0.003, max: 10,   shot: true, unit: 's', digits: 3 },
+    { key: 'jump',   label: 'Jump (note change)', min: 0.25, max: 4, shot: true, unit: 'x', digits: 2 },
+    { key: 'jumpAt', label: 'Jump at',      min: 0.01, max: 10,  shot: true, unit: 's', digits: 2 },
     { key: 'harm',   label: 'Overtones',    min: 0,    max: 1,    unit: '',   digits: 2 },
     { key: 'vib',    label: 'Wobble depth', min: 0,    max: 4,    unit: 'st', digits: 2 },
     { key: 'vibRate',label: 'Wobble speed', min: 0.5,  max: 40,   unit: 'Hz', digits: 1 },
-    { key: 'atk',    label: 'Attack',       min: 0.0005, max: 5,  unit: 's', digits: 3 },
-    { key: 'dec',    label: 'Decay',        min: 0.005, max: 20,   unit: 's', digits: 3 },
+    { key: 'atk',    label: 'Attack',       min: 0.0005, max: 5,  shot: true, unit: 's', digits: 3 },
+    { key: 'dec',    label: 'Decay',        min: 0.005, max: 20,   shot: true, unit: 's', digits: 3 },
   ]},
   { title: 'Noise', open: false, ntypes: true, items: [
     { key: 'noise',  label: 'Level',        min: 0,    max: 3,    unit: '',   digits: 2 },
     { key: 'nf0',    label: 'Start filter', min: 40,   max: 12000, unit: 'Hz', digits: 0 },
     { key: 'nf1',    label: 'End filter',   min: 40,   max: 12000, unit: 'Hz', digits: 0 },
-    { key: 'nSlide', label: 'Filter slide time', min: 0.003, max: 10, unit: 's', digits: 3 },
+    { key: 'nSlide', label: 'Filter slide time', min: 0.003, max: 10, shot: true, unit: 's', digits: 3 },
     { key: 'nQ',     label: 'Resonance',    min: 0.3,  max: 12,   unit: '', digits: 2 },
     { key: 'grain',  label: 'Grain (rougher noise)', min: 0, max: 1, unit: '', digits: 2 },
-    { key: 'nAtk',   label: 'Attack',       min: 0.0005, max: 5,  unit: 's', digits: 3 },
-    { key: 'nDec',   label: 'Decay',        min: 0.003, max: 20,   unit: 's', digits: 3 },
+    { key: 'nAtk',   label: 'Attack',       min: 0.0005, max: 5,  shot: true, unit: 's', digits: 3 },
+    { key: 'nDec',   label: 'Decay',        min: 0.003, max: 20,   shot: true, unit: 's', digits: 3 },
   ]},
   { title: 'Repeat', open: false, items: [
     { key: 'reps',   label: 'Repeats',      min: 1,    max: 8,    step: 1, unit: '', digits: 0 },
     { key: 'gap',    label: 'Gap',          min: 0.005, max: 2, unit: 's', digits: 3 },
     { key: 'repFall',label: 'Each repeat quieter', min: 0.2, max: 1, unit: 'x', digits: 2 },
     { key: 'repPitch',label: 'Each repeat pitch', min: 0.5, max: 2, unit: 'x', digits: 2 },
+  ]},
+  { title: 'Loop', open: false, loopOnly: true, items: [
+    { key: 'pulses', label: 'Pulses per loop', min: 0, max: 32, step: 1, unit: '', digits: 0 },
+    { key: 'pulseDepth', label: 'Pulse depth', min: 0, max: 1, unit: '', digits: 2 },
+    { key: 'pulseShape', label: 'Pulse sharpness', min: 0, max: 1, unit: '', digits: 2 },
   ]},
   { title: 'Crunch', open: true, items: [
     { key: 'drive',  label: 'Drive (distortion)', min: 0, max: 10, unit: '', digits: 1 },
@@ -163,6 +169,7 @@ const BASE = {
   noise: 0, nType: 'band', nf0: 1000, nf1: 1000, nSlide: 0.1, nQ: 1, grain: 0, nAtk: 0.001, nDec: 0.05,
   reps: 1, gap: 0.07, repFall: 0.8, repPitch: 1,
   drive: 1, bits: 16, crush: 1, lp: 20000, seed: 1,
+  loop: false, pulses: 0, pulseDepth: 0.6, pulseShape: 0.3,
 };
 const PRESETS = {
   bump:      { len: 0.55, f0: 150, f1: 75, slide: 0.05, harm: 0.4, dec: 0.09, noise: 2, nType: 'band', nf0: 700, nf1: 700, nQ: 1.2, nDec: 0.025, drive: 1.8 },
@@ -178,6 +185,12 @@ const PRESETS = {
   zap:       { len: 0.25, wave: 'square', f0: 1200, f1: 180, slide: 0.08, dec: 0.15, tone: 0.6, bits: 6 },
   powerup:   { len: 0.6, wave: 'square', f0: 250, f1: 1000, slide: 0.25, vib: 0.4, vibRate: 14, dec: 0.5, tone: 0.6, bits: 7, crush: 2 },
   whoosh:    { len: 0.6, tone: 0, noise: 1.5, nType: 'band', nf0: 300, nf1: 2500, nSlide: 0.3, nQ: 2, nAtk: 0.25, nDec: 0.15, drive: 0.5 },
+  // looping ones (Loop on): they repeat seamlessly, for engines, wind, boiling water…
+  engine:    { loop: true, len: 1, tone: 0.8, wave: 'saw', f0: 55, f1: 60, vib: 0.3, vibRate: 3, noise: 0.5, nType: 'low', nf0: 300, nf1: 400, pulses: 12, pulseDepth: 0.7, pulseShape: 0.5, drive: 4, lp: 1500, bits: 10 },
+  wind:      { loop: true, len: 4, tone: 0, noise: 1.5, nType: 'band', nf0: 300, nf1: 900, nQ: 3, pulses: 0, drive: 0.5 },
+  boiling:   { loop: true, len: 2, tone: 0, noise: 1.2, nType: 'band', nf0: 700, nf1: 900, nQ: 4, grain: 0.3, pulses: 22, pulseDepth: 0.9, pulseShape: 0.8, drive: 1.5, bits: 8 },
+  drone:     { loop: true, len: 2, tone: 1, wave: 'triangle', f0: 110, f1: 110, harm: 0.4, vib: 0.2, vibRate: 2, noise: 0.2, nType: 'low', nf0: 400, nf1: 400, drive: 2, bits: 9, crush: 2 },
+  alarm:     { loop: true, len: 1, tone: 0.7, wave: 'square', f0: 600, f1: 900, pulses: 2, pulseDepth: 0.3, drive: 1, bits: 6 },
   thud:      { len: 0.4, f0: 90, f1: 45, slide: 0.06, dec: 0.12, harm: 0.2, noise: 0.5, nType: 'low', nf0: 500, nf1: 200, nDec: 0.05, drive: 2, lp: 2000 },
 };
 
@@ -257,6 +270,7 @@ function renderHit(p, out, start, gain, pitchMul, rnd) {
 
 // ---------- The whole sound: hits, then the crunch ----------
 function render(p) {
+  if (p.loop) return renderLoop(p);
   const total = p.len + p.gap * (p.reps - 1);
   const out = new Float32Array(Math.max(1, Math.floor(total * RATE)));
   const rnd = makeRandom(p.seed);
@@ -269,15 +283,88 @@ function render(p) {
   if (p.drive > 0) { const d = 1 + p.drive; for (let i = 0; i < out.length; i++) out[i] = Math.tanh(d * out[i]); }
   // muffle: a low-pass over everything
   if (p.lp < 19000) { const f = makeFilter(); for (let i = 0; i < out.length; i++) out[i] = f(out[i], p.lp, 0.707, 'low'); }
-  // loudness: the loudest point at the volume
+  // loudness (the loudest point at the volume), sample rate down (keep one value every `crush` samples,
+  // the "old console" grit) and bits (16 = clean, 4 = very crunchy)
+  finish(p, out);
+  return out;
+}
+
+// ---------- Loop mode: a sound whose end flows straight into its start, like a tileable texture ----------
+// How it stays seamless:
+// - Nothing fades in or out (attack, decay and repeats are left out).
+// - Every change is a full cycle over the loop: the pitch goes from Start to End and BACK to Start, the
+//   noise filter too, the wobble and the pulses make a whole number of cycles.
+// - The tone's pitch is nudged a hair so a whole number of waves fits the loop: its end matches its start.
+// - The noise can't match by itself (it's random), so its last bit is cross-faded over its start.
+// - The low-pass is run over the loop twice, so it starts already "warmed up" as it ends.
+function cycle(t, len) { return 0.5 - 0.5 * Math.cos(2 * Math.PI * t / len); }   // 0 → 1 → 0 over the loop
+
+function renderLoop(p) {
+  const n = Math.max(2, Math.floor(p.len * RATE));
+  const fade = Math.min(Math.floor(n / 3), Math.floor(0.25 * RATE));   // noise cross-fade, up to 0.25 s
+  const vibCycles = Math.max(p.vib > 0 ? 1 : 0, Math.round(p.vibRate * p.len));   // whole wobbles per loop
+  // the tone's pitch at time t (periodic over the loop)
+  const freq = (t) => {
+    let f = (p.f0 + (p.f1 - p.f0) * cycle(t, p.len)) * p.pitch;
+    if (p.vib > 0) f *= Math.pow(2, p.vib / 12 * Math.sin(2 * Math.PI * vibCycles * t / p.len));
+    return f;
+  };
+  // count the waves in one loop, then scale the pitch so it's a whole number
+  let waves = 0;
+  for (let i = 0; i < n; i++) waves += freq(i / RATE) / RATE;
+  const fit = waves > 0.5 ? Math.round(waves) / waves : 1;
+  // pulses: the volume beating a whole number of times per loop
+  const pulse = (t) => {
+    if (p.pulses < 1 || p.pulseDepth <= 0) return 1;
+    let c = cycle(t * p.pulses, p.len);                 // 0..1, p.pulses times per loop
+    c = Math.pow(c, 1 + p.pulseShape * 8);              // sharper: short beats with gaps between
+    return 1 - p.pulseDepth + p.pulseDepth * c;
+  };
+  const out = new Float32Array(n);
+  if (p.tone > 0) {
+    let phase = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / RATE;
+      out[i] = p.tone * waveAt(p.wave, phase, p.harm) * pulse(t);
+      phase += freq(t) * fit / RATE;
+    }
+  }
+  if (p.noise > 0) {
+    const rnd = makeRandom(p.seed), filt = makeFilter(), noise = new Float32Array(n + fade);
+    let held = 0, holdLeft = 0;
+    for (let i = 0; i < n + fade; i++) {
+      const t = (i % n) / RATE;
+      if (holdLeft <= 0) { held = rnd() * 2 - 1; holdLeft = 1 + Math.floor(p.grain * p.grain * 40); }
+      holdLeft--;
+      const fc = (p.nf0 + (p.nf1 - p.nf0) * cycle(t, p.len)) * p.pitch;
+      noise[i] = p.noise * filt(held, fc, p.nQ, p.nType) * pulse(t);
+    }
+    for (let i = 0; i < n; i++) {
+      let v = noise[i];
+      if (i < fade) {                                   // equal-power cross-fade: the tail over the head
+        const a = i / fade;
+        v = noise[i] * Math.sin(a * Math.PI / 2) + noise[n + i] * Math.cos(a * Math.PI / 2);
+      }
+      out[i] += v;
+    }
+  }
+  if (p.drive > 0) { const d = 1 + p.drive; for (let i = 0; i < n; i++) out[i] = Math.tanh(d * out[i]); }
+  if (p.lp < 19000) {
+    const f = makeFilter();
+    for (let i = 0; i < n; i++) f(out[i], p.lp, 0.707, 'low');          // first time round: only warm it up
+    for (let i = 0; i < n; i++) out[i] = f(out[i], p.lp, 0.707, 'low');
+  }
+  finish(p, out);
+  return out;
+}
+
+// Loudness, sample-rate-down and bits: the same for one-shots and loops.
+function finish(p, out) {
   let peak = 0;
   for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
   if (peak > 0) { const k = p.vol / peak; for (let i = 0; i < out.length; i++) out[i] *= k; }
-  // sample rate down: keep one value every `crush` samples (the "old console" grit)
   if (p.crush > 1) { let h = 0; for (let i = 0; i < out.length; i++) { if (i % p.crush === 0) h = out[i]; out[i] = h; } }
-  // bits: round every value to fewer steps (16 = clean, 4 = very crunchy)
   if (p.bits < 16) { const steps = Math.pow(2, p.bits - 1); for (let i = 0; i < out.length; i++) out[i] = Math.round(out[i] * steps) / steps; }
-  return out;
 }
 
 // ---------- Playing it ----------
@@ -292,8 +379,19 @@ function play() {
   if (playing) try { playing.stop(); } catch (e) {}
   playing = audio.createBufferSource();
   playing.buffer = buf;
+  playing.loop = !!P.loop;                    // a loop plays round and round until Stop
   playing.connect(audio.destination);
   playing.start();
+  showPlayButton();
+}
+function stop() {
+  if (playing) try { playing.stop(); } catch (e) {}
+  playing = null;
+  showPlayButton();
+}
+function showPlayButton() {
+  const looping = playing && playing.loop;
+  document.getElementById('play').innerHTML = looping ? '&#9632; Stop' : '&#9654; Play';
 }
 
 function drawWave(data) {
@@ -326,6 +424,11 @@ function buildControls() {
   for (const grp of GROUPS) {
     const d = document.createElement('details');
     d.open = grp.open;
+    if (grp.loopOnly) {
+      d.dataset.loopOnly = '1';
+      d.insertAdjacentHTML('beforeend', '<div class="hint">Loop mode: the sound repeats with no seam. Start and End pitch become a rise and fall over the loop; fades and repeats are left out. In Godot, tick Loop in the .ogg\'s Import tab.</div>');
+    }
+    if (grp.title === 'Repeat') d.dataset.shotOnly = '1';
     d.innerHTML = '<summary>' + grp.title + '</summary>';
     if (grp.waves || grp.ntypes) {
       const row = document.createElement('div');
@@ -342,6 +445,7 @@ function buildControls() {
     for (const it of grp.items) {
       const c = document.createElement('div');
       c.className = 'ctl';
+      if (it.shot) c.dataset.shotOnly = '1';      // fades and slides: not used by loops
       c.innerHTML = '<label><span>' + it.label + '</span><span></span></label>';
       const r = document.createElement('input');
       r.type = 'range'; r.min = 0; r.max = 1000; r.step = 1;
@@ -397,6 +501,9 @@ function dragSideways(row, r, it) {
 
 function refresh() {
   for (const k in sliders) { const s = sliders[k]; s.input.value = toSlider(s.it, P[k]); showValue(s.it); }
+  document.getElementById('loop').classList.toggle('on', !!P.loop);
+  document.querySelectorAll('[data-loop-only]').forEach(d => d.style.display = P.loop ? '' : 'none');
+  document.querySelectorAll('[data-shot-only]').forEach(d => d.style.display = P.loop ? 'none' : '');
   document.querySelectorAll('button[data-key]').forEach(b => b.classList.toggle('on', P[b.dataset.key] === b.dataset.val));
   drawWave(render(P));
 }
@@ -520,13 +627,24 @@ async function sendToShip() {
 
 function exportWav() {
   const data = render(P), n = data.length;
-  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  // a loop also gets a "smpl" chunk saying where it loops: Godot's "Loop Mode: Detect From WAV" reads it
+  const smpl = P.loop ? 68 : 0;
+  const buf = new ArrayBuffer(44 + n * 2 + smpl), v = new DataView(buf);
   const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2 + smpl, true); str(8, 'WAVE'); str(12, 'fmt ');
   v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
   str(36, 'data'); v.setUint32(40, n * 2, true);
   for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, data[i])) * 32767, true);
+  if (smpl) {
+    const o = 44 + n * 2;
+    str(o, 'smpl'); v.setUint32(o + 4, 60, true);
+    v.setUint32(o + 16, Math.round(1e9 / RATE), true);   // sample period in nanoseconds
+    v.setUint32(o + 20, 60, true);                        // MIDI unity note
+    v.setUint32(o + 36, 1, true);                         // one loop
+    v.setUint32(o + 52, 0, true);                         // it starts at the first sample
+    v.setUint32(o + 56, n - 1, true);                     // and ends at the last
+  }
   saveBytes(new Uint8Array(buf), fileName('wav'), 'audio/wav');
 }
 
@@ -551,7 +669,8 @@ function showSaved() {
 }
 
 // ---------- Buttons ----------
-document.getElementById('play').onclick = play;
+document.getElementById('play').onclick = () => { if (playing && playing.loop) stop(); else play(); };
+document.getElementById('loop').onclick = () => { remember(); P.loop = !P.loop; if (!P.loop) stop(); refresh(); changed(); };
 document.getElementById('random').onclick = () => { randomSound(); refresh(); play(); };
 document.getElementById('mutate').onclick = () => { remember(); mutateBy(0.15); refresh(); play(); };
 document.getElementById('undo').onclick = () => { if (history.length) { P = JSON.parse(history.pop()); refresh(); play(); } };

@@ -8,6 +8,7 @@ fewer bits, a lower sample rate).
 - **Install**: open the release [android-latest](../../releases/tag/android-latest) on the phone, tap
   `sfx_maker.apk`. Every push to `main` builds a new one (`.github/workflows/android.yml`).
 - **Exported files** go into the phone's `Download/SFX Maker/` folder.
+- **Loop mode** (the Loop button): sounds that repeat with no seam (pitch and filter rise and fall back over the loop, whole numbers of wobbles and pulses, the tone fitted to whole waves, the noise cross-faded, the low-pass warmed up); loop presets engine, wind, boiling, drone, alarm; the .wav gets a `smpl` loop chunk.
 - **On a PC**: open `web/index.html` in a browser; exports become normal downloads.
 
 ## Files
