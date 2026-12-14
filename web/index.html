@@ -9,7 +9,7 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--paper); color: var(--ink);
     font: 15px/1.3 ui-monospace, "Courier New", monospace; }
-  body { padding: calc(10px + env(safe-area-inset-top)) 12px calc(130px + env(safe-area-inset-bottom)); }
+  body { padding: calc(10px + env(safe-area-inset-top)) 12px calc(200px + env(safe-area-inset-bottom)); }
   h1 { font-size: 18px; margin: 0 0 8px; letter-spacing: 1px; }
   canvas#wave { width: 100%; height: 90px; display: block; border: 2px solid var(--ink);
     background: var(--paper); image-rendering: pixelated; }
@@ -19,13 +19,36 @@
   button:active, button.on { background: var(--ink); color: var(--paper); }
   button.big { font-size: 20px; padding: 12px; flex: 1; }
   .chips button { padding: 5px 8px; font-size: 13px; box-shadow: 2px 2px 0 var(--ink); }
-  details { border: 2px solid var(--ink); margin: 10px 0; box-shadow: 3px 3px 0 var(--ink); }
-  summary { padding: 8px 10px; font-weight: bold; cursor: pointer; }
+  /* Each section has its own colour (--sec, set on it by data-color), so you always know where you are:
+     a coloured heading and a thick coloured stripe down the left, the inside lightly tinted. */
+  details { border: 2px solid var(--ink); border-left: 10px solid var(--sec, var(--ink)); margin: 10px 0;
+    box-shadow: 3px 3px 0 var(--ink); background: color-mix(in srgb, var(--sec, var(--paper)) 22%, var(--paper)); }
+  summary { padding: 8px 10px; font-weight: bold; cursor: pointer; background: var(--sec, transparent); }
+  details[data-color=presets] { --sec: #f2d98a; }
+  details[data-color=overall] { --sec: #cfc6b2; }
+  details[data-color=tone]    { --sec: #a9c8e8; }
+  details[data-color=noise]   { --sec: #b5dca5; }
+  details[data-color=repeat]  { --sec: #d2b8e6; }
+  details[data-color=loop]    { --sec: #f4b98a; }
+  details[data-color=crunch]  { --sec: #eea3a3; }
+  details[data-color=ship]    { --sec: #9fd6d0; }
+  details[data-color=saved]   { --sec: #e3c7a6; }
   details[open] summary { border-bottom: 2px dashed var(--ink); }
   .ctl { padding: 6px 10px; }
   .ctl label { display: flex; justify-content: space-between; font-size: 13px; }
   .ctl label span:last-child { color: var(--mid); }
-  input[type=range] { width: 100%; accent-color: var(--ink); height: 28px; margin: 0; }
+  /* The slider: a thick track (inked up to the value, --fill) and a big round handle. */
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 40px; margin: 0;
+    background: transparent; --fill: 0%; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; border: 2px solid var(--ink); border-radius: 4px;
+    background: linear-gradient(to right, var(--ink) var(--fill), var(--paper) var(--fill)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; margin-top: -15px;
+    border-radius: 50%; background: var(--paper); border: 3px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); }
+  input[type=range]::-moz-range-track { height: 8px; border: 2px solid var(--ink); border-radius: 4px;
+    background: linear-gradient(to right, var(--ink) var(--fill), var(--paper) var(--fill)); }
+  input[type=range]::-moz-range-thumb { width: 30px; height: 30px; border-radius: 50%; background: var(--paper);
+    border: 3px solid var(--ink); }
+  .fine .ctl label span:last-child { color: var(--ink); font-weight: bold; }
   input[type=text] { font: inherit; border: 2px solid var(--ink); background: var(--paper); color: var(--ink);
     padding: 7px; flex: 1; min-width: 0; border-radius: 0; }
   .waves { padding: 6px 10px; }
@@ -44,7 +67,7 @@
 <canvas id="wave" width="360" height="90"></canvas>
 
 <div class="row">
-  <button class="big" id="play">&#9654; Play</button>
+  <button class="big playbtn" id="play">&#9654; Play</button>
 </div>
 <div class="row">
   <button id="random">Random</button>
@@ -54,14 +77,14 @@
   <button id="loop">Loop</button>
 </div>
 
-<details open>
+<details open data-color="presets">
   <summary>Presets</summary>
   <div class="row chips" id="presets" style="padding: 0 8px 6px"></div>
 </details>
 
 <div id="groups"></div>
 
-<details id="shipbox">
+<details id="shipbox" data-color="ship">
   <summary>Send to Ship (GitHub)</summary>
   <div class="ctl"><label><span>GitHub token</span><span></span></label>
     <input type="text" id="ghToken" placeholder="github_pat_..." autocomplete="off" spellcheck="false" style="width:100%"></div>
@@ -75,7 +98,7 @@
     "Send to Ship" uploads the .ogg there as a commit: then Pull in GitHub Desktop.</div>
 </details>
 
-<details>
+<details data-color="saved">
   <summary>My sounds</summary>
   <div class="saved" id="saved"></div>
   <div class="hint">Save keeps the sliders here on the phone, so you can come back and tweak a sound.</div>
@@ -85,6 +108,10 @@
   <div class="row" style="margin: 0 0 6px">
     <input type="text" id="name" value="sound_01" autocomplete="off" spellcheck="false">
     <button id="save">Save</button>
+  </div>
+  <div class="row" style="margin: 0 0 6px">
+    <button class="big playbtn" id="play2">&#9654; Play</button>
+    <button id="fine">Fine</button>
   </div>
   <div class="row" style="margin: 0">
     <button class="big" id="ogg">Export .ogg</button>
@@ -391,7 +418,7 @@ function stop() {
 }
 function showPlayButton() {
   const looping = playing && playing.loop;
-  document.getElementById('play').innerHTML = looping ? '&#9632; Stop' : '&#9654; Play';
+  document.querySelectorAll('.playbtn').forEach(b => b.innerHTML = looping ? '&#9632; Stop' : '&#9654; Play');
 }
 
 function drawWave(data) {
@@ -411,19 +438,30 @@ function drawWave(data) {
 
 // ---------- The controls on the page ----------
 const sliders = {};
-function toSlider(it, v) { return it.log ? Math.log(v / it.min) / Math.log(it.max / it.min) * 1000 : (v - it.min) / (it.max - it.min) * 1000; }
+// A slider has RES steps (many, so Fine mode can reach tiny values).
+const RES = 100000;
+// Fine mode: a drag moves the value FINE_SPEED times as fast, and values show more digits.
+const FINE_SPEED = 0.1;
+let fine = false;
+function toSlider(it, v) { return it.log ? Math.log(v / it.min) / Math.log(it.max / it.min) * RES : (v - it.min) / (it.max - it.min) * RES; }
 function fromSlider(it, s) {
-  let v = it.log ? it.min * Math.pow(it.max / it.min, s / 1000) : it.min + (it.max - it.min) * s / 1000;
+  let v = it.log ? it.min * Math.pow(it.max / it.min, s / RES) : it.min + (it.max - it.min) * s / RES;
   if (it.step) v = Math.round(v / it.step) * it.step;
   return v;
 }
-function showValue(it) { sliders[it.key].val.textContent = P[it.key].toFixed(it.digits) + ' ' + it.unit; }
+function showValue(it) {
+  const sl = sliders[it.key];
+  const digits = fine && !it.step ? it.digits + 2 : it.digits;     // Fine mode shows two more decimals
+  sl.val.textContent = P[it.key].toFixed(digits) + ' ' + it.unit;
+  sl.input.style.setProperty('--fill', (toSlider(it, P[it.key]) / RES * 100) + '%');   // the inked part of the track
+}
 
 function buildControls() {
   const box = document.getElementById('groups');
   for (const grp of GROUPS) {
     const d = document.createElement('details');
     d.open = grp.open;
+    d.dataset.color = grp.title.toLowerCase();
     if (grp.loopOnly) {
       d.dataset.loopOnly = '1';
       d.insertAdjacentHTML('beforeend', '<div class="hint">Loop mode: the sound repeats with no seam. Start and End pitch become a rise and fall over the loop; fades and repeats are left out. In Godot, tick Loop in the .ogg\'s Import tab.</div>');
@@ -448,7 +486,7 @@ function buildControls() {
       if (it.shot) c.dataset.shotOnly = '1';      // fades and slides: not used by loops
       c.innerHTML = '<label><span>' + it.label + '</span><span></span></label>';
       const r = document.createElement('input');
-      r.type = 'range'; r.min = 0; r.max = 1000; r.step = 1;
+      r.type = 'range'; r.min = 0; r.max = RES; r.step = 1;
       // The slider never takes the finger directly: the row decides first whether it's a scroll
       // (finger going up/down: the page scrolls, nothing changes) or a drag (finger going sideways).
       r.style.pointerEvents = 'none';
@@ -487,7 +525,8 @@ function dragSideways(row, r, it) {
       x0 = e.clientX;                                       // start counting from here: no jump
     }
     const width = r.getBoundingClientRect().width || 1;
-    r.value = Math.max(0, Math.min(1000, v0 + (e.clientX - x0) / width * 1000));
+    const speed = fine ? FINE_SPEED : 1;
+    r.value = Math.max(0, Math.min(RES, v0 + (e.clientX - x0) / width * RES * speed));
     P[it.key] = fromSlider(it, +r.value); showValue(it);
   });
   const end = (e) => {
@@ -523,8 +562,8 @@ function mutateBy(amount) {
     const it = sliders[k].it;
     if (k === 'vol' || k === 'len' || k === 'reps' || k === 'pitch') continue;
     if (Math.random() > 0.5) continue;
-    const s = toSlider(it, P[k]) + (Math.random() * 2 - 1) * 1000 * amount * 0.35;
-    P[k] = fromSlider(it, Math.max(0, Math.min(1000, s)));
+    const s = toSlider(it, P[k]) + (Math.random() * 2 - 1) * RES * amount * 0.35;
+    P[k] = fromSlider(it, Math.max(0, Math.min(RES, s)));
   }
   if (Math.random() < amount * 0.4) P.wave = WAVES[Math.floor(Math.random() * WAVES.length)];
   P.seed = Math.floor(Math.random() * 1e6);
@@ -669,7 +708,13 @@ function showSaved() {
 }
 
 // ---------- Buttons ----------
-document.getElementById('play').onclick = () => { if (playing && playing.loop) stop(); else play(); };
+document.querySelectorAll('.playbtn').forEach(b => b.onclick = () => { if (playing && playing.loop) stop(); else play(); });
+document.getElementById('fine').onclick = (e) => {
+  fine = !fine;
+  e.target.classList.toggle('on', fine);
+  document.body.classList.toggle('fine', fine);
+  for (const k in sliders) showValue(sliders[k].it);
+};
 document.getElementById('loop').onclick = () => { remember(); P.loop = !P.loop; if (!P.loop) stop(); refresh(); changed(); };
 document.getElementById('random').onclick = () => { randomSound(); refresh(); play(); };
 document.getElementById('mutate').onclick = () => { remember(); mutateBy(0.15); refresh(); play(); };
