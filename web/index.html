@@ -59,6 +59,8 @@
   .saved div { display: flex; gap: 6px; margin: 4px 0; align-items: center; }
   .saved div span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
   .ctl.drag { background: #d8d3c4; }
+  input.tick { width: 26px; height: 26px; accent-color: var(--ink); margin: 0; flex: none; }
+  button:disabled { opacity: 0.4; }
   .hint { font-size: 12px; color: var(--mid); padding: 0 10px 8px; }
 </style>
 </head>
@@ -101,6 +103,15 @@
 <details data-color="saved">
   <summary>My sounds</summary>
   <div class="saved" id="saved"></div>
+  <div class="row" id="batch" style="padding: 0 10px 4px">
+    <button id="tickAll">Tick all</button>
+    <span id="batchCount" style="font-size: 13px"></span>
+  </div>
+  <div class="row" id="batchBtns" style="padding: 0 10px 8px">
+    <button id="batchOgg">Export ticked .ogg</button>
+    <button id="batchWav">.wav</button>
+    <button id="batchShip">To Ship</button>
+  </div>
   <div class="hint">Save keeps the sliders here on the phone, so you can come back and tweak a sound.</div>
 </details>
 
@@ -571,8 +582,8 @@ function mutateBy(amount) {
 
 // ---------- Exporting ----------
 const nameField = document.getElementById('name');
-function fileName(ext) {
-  const n = (nameField.value || 'sound').trim().replace(/[^A-Za-z0-9_\-]+/g, '_');
+function fileName(ext, name) {
+  const n = (name || nameField.value || 'sound').trim().replace(/[^A-Za-z0-9_\-]+/g, '_');
   return n + '.' + ext;
 }
 function say(text) { document.getElementById('msg').textContent = text; }
@@ -603,14 +614,14 @@ async function exportOgg() {
   } catch (e) { say('Could not encode: ' + e.message); }
 }
 
-async function encodeOgg() {
+async function encodeOgg(p = P) {
     if (!oggEncoder) {
       const bin = atob(OGG_WASM_B64), wasm = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) wasm[i] = bin.charCodeAt(i);
       oggEncoder = await WasmMediaEncoder.createEncoder('audio/ogg', wasm);
     }
     oggEncoder.configure({ sampleRate: RATE, channels: 1, vbrQuality: 6 });
-    const data = render(P);
+    const data = render(p);
     const parts = [];
     const first = oggEncoder.encode([data]); parts.push(first.slice());
     const last = oggEncoder.finalize(); parts.push(last.slice());
@@ -642,32 +653,49 @@ function loadGhSettings() {
     el.addEventListener('input', () => localStorage.setItem('sfx.' + id, el.value.trim()));   // saved at every letter typed or pasted
   }
 }
-async function sendToShip() {
+// Is there a token? If not, open its section and say so.
+function haveToken() {
+  if (ghSetting('ghToken')) return true;
+  document.getElementById('shipbox').open = true;
+  say('Paste a GitHub token in "Send to Ship" first');
+  return false;
+}
+
+// Sends one file; returns a line saying how it went ("" = fine, otherwise what went wrong).
+async function shipFile(name, bytes) {
   const token = ghSetting('ghToken'), repo = ghSetting('ghRepo'), branch = ghSetting('ghBranch') || 'main';
   const folder = ghSetting('ghFolder').replace(/^\/+|\/+$/g, '');
-  if (!token) { document.getElementById('shipbox').open = true; say('Paste a GitHub token in "Send to Ship" first'); return; }
-  const name = fileName('ogg'), path = (folder ? folder + '/' : '') + name;
+  const path = (folder ? folder + '/' : '') + name;
   const url = 'https://api.github.com/repos/' + repo + '/contents/' + path.split('/').map(encodeURIComponent).join('/');
   const headers = { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' };
+  let sha;
+  const old = await request('GET', url + '?ref=' + encodeURIComponent(branch), headers);
+  if (old.ok) sha = (await old.json()).sha;
+  const body = { message: 'Sound ' + name + ' (from SFX Maker)', content: toBase64(bytes), branch };
+  if (sha) body.sha = sha;
+  const res = await request('PUT', url, headers, JSON.stringify(body));
+  if (res.ok) return '';
+  return 'GitHub said ' + res.status + ': ' + ((await res.json().catch(() => ({}))).message || 'error');
+}
+
+async function sendToShip() {
+  if (!haveToken()) return;
+  const name = fileName('ogg'), repo = ghSetting('ghRepo');
   try {
     say('Encoding…');
     const bytes = await encodeOgg();
     say('Sending to ' + repo + '…');
-    let sha;
-    const old = await request('GET', url + '?ref=' + encodeURIComponent(branch), headers);
-    if (old.ok) sha = (await old.json()).sha;
-    const body = { message: 'Sound ' + name + ' (from SFX Maker)', content: toBase64(bytes), branch };
-    if (sha) body.sha = sha;
-    const res = await request('PUT', url, headers, JSON.stringify(body));
-    if (res.ok) say((sha ? 'Replaced ' : 'Sent ') + path + ' to ' + repo + '. Pull it in GitHub Desktop.');
-    else say('GitHub said ' + res.status + ': ' + ((await res.json().catch(() => ({}))).message || 'error'));
+    const problem = await shipFile(name, bytes);
+    say(problem || 'Sent ' + name + ' to ' + repo + '. Pull it in GitHub Desktop.');
   } catch (e) { say('Could not send: ' + e.message + ' (internet?)'); }
 }
 
-function exportWav() {
-  const data = render(P), n = data.length;
+function exportWav() { saveBytes(makeWav(P), fileName('wav'), 'audio/wav'); }
+
+function makeWav(p) {
+  const data = render(p), n = data.length;
   // a loop also gets a "smpl" chunk saying where it loops: Godot's "Loop Mode: Detect From WAV" reads it
-  const smpl = P.loop ? 68 : 0;
+  const smpl = p.loop ? 68 : 0;
   const buf = new ArrayBuffer(44 + n * 2 + smpl), v = new DataView(buf);
   const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
   str(0, 'RIFF'); v.setUint32(4, 36 + n * 2 + smpl, true); str(8, 'WAVE'); str(12, 'fmt ');
@@ -684,20 +712,28 @@ function exportWav() {
     v.setUint32(o + 52, 0, true);                         // it starts at the first sample
     v.setUint32(o + 56, n - 1, true);                     // and ends at the last
   }
-  saveBytes(new Uint8Array(buf), fileName('wav'), 'audio/wav');
+  return new Uint8Array(buf);
 }
 
 // ---------- My sounds (kept in the phone's storage) ----------
 function savedList() { try { return JSON.parse(localStorage.getItem('sfx.saved') || '{}'); } catch (e) { return {}; } }
+// The ticked sounds in My sounds (by name), for exporting several at once.
+const ticked = new Set();
+
 function showSaved() {
   const box = document.getElementById('saved'), list = savedList();
   box.innerHTML = '';
   const names = Object.keys(list).sort();
+  for (const n of [...ticked]) if (!list[n]) ticked.delete(n);      // forget ticks of deleted sounds
   if (!names.length) box.innerHTML = '<div><span>Nothing saved yet.</span></div>';
   for (const n of names) {
     const row = document.createElement('div');
-    row.innerHTML = '<span></span>';
-    row.firstChild.textContent = n;
+    row.innerHTML = '<input type="checkbox" class="tick"><span></span>';
+    const tick = row.firstChild;
+    tick.checked = ticked.has(n);
+    tick.onchange = () => { if (tick.checked) ticked.add(n); else ticked.delete(n); showBatch(); };
+    row.children[1].textContent = n;
+    row.children[1].onclick = () => tick.click();                      // tapping the name ticks it too
     const load = document.createElement('button'); load.textContent = 'Load';
     load.onclick = () => { remember(); P = Object.assign({}, BASE, list[n]); nameField.value = n; refresh(); play(); };
     const del = document.createElement('button'); del.textContent = 'X';
@@ -705,9 +741,50 @@ function showSaved() {
     row.appendChild(load); row.appendChild(del);
     box.appendChild(row);
   }
+  showBatch();
+}
+
+// The batch buttons under the list: how many are ticked, and whether they can be used.
+function showBatch() {
+  const names = Object.keys(savedList());
+  for (const id of ['batch', 'batchBtns']) document.getElementById(id).style.display = names.length ? '' : 'none';
+  document.getElementById('batchCount').textContent = ticked.size + ' ticked';
+  document.getElementById('tickAll').textContent = ticked.size === names.length && names.length ? 'Untick all' : 'Tick all';
+  for (const id of ['batchOgg', 'batchWav', 'batchShip']) document.getElementById(id).disabled = ticked.size === 0;
+}
+
+// Exports every ticked sound, one after the other, as .ogg / .wav / to Ship.
+async function batchExport(kind) {
+  if (kind === 'ship' && !haveToken()) return;
+  const list = savedList(), names = [...ticked].filter(n => list[n]).sort();
+  let done = 0; const problems = [];
+  for (const n of names) {
+    const p = Object.assign({}, BASE, list[n]);
+    say((kind === 'ship' ? 'Sending ' : 'Exporting ') + (done + 1) + ' of ' + names.length + ': ' + n + '…');
+    await new Promise(r => setTimeout(r, 30));            // let the line above show before the work
+    try {
+      if (kind === 'wav') saveBytes(makeWav(p), fileName('wav', n), 'audio/wav');
+      else if (kind === 'ogg') saveBytes(await encodeOgg(p), fileName('ogg', n), 'audio/ogg');
+      else { const problem = await shipFile(fileName('ogg', n), await encodeOgg(p)); if (problem) problems.push(n + ': ' + problem); }
+      if (!window.SFXAndroid && kind !== 'ship') await new Promise(r => setTimeout(r, 400));   // browsers drop downloads fired too fast
+    } catch (e) { problems.push(n + ': ' + e.message); }
+    done++;
+  }
+  const where = kind === 'ship' ? 'sent to ' + ghSetting('ghRepo') + '. Pull them in GitHub Desktop.'
+              : 'exported' + (window.SFXAndroid ? ' to Download/SFX Maker.' : '.');
+  say(problems.length ? (names.length - problems.length) + ' of ' + names.length + ' ' + where + ' Failed: ' + problems.join('; ')
+                      : names.length + ' sounds ' + where);
 }
 
 // ---------- Buttons ----------
+document.getElementById('tickAll').onclick = () => {
+  const names = Object.keys(savedList());
+  if (ticked.size === names.length) ticked.clear(); else names.forEach(n => ticked.add(n));
+  showSaved();
+};
+document.getElementById('batchOgg').onclick = () => batchExport('ogg');
+document.getElementById('batchWav').onclick = () => batchExport('wav');
+document.getElementById('batchShip').onclick = () => batchExport('ship');
 document.querySelectorAll('.playbtn').forEach(b => b.onclick = () => { if (playing && playing.loop) stop(); else play(); });
 document.getElementById('fine').onclick = (e) => {
   fine = !fine;
