@@ -150,7 +150,7 @@ const RATE = 44100;
 // (for frequencies and times), digits = decimals shown.
 const GROUPS = [
   { title: 'Overall', open: true, items: [
-    { key: 'len',    label: 'Length',  min: 0.03, max: 20,    unit: 's', digits: 2 },
+    { key: 'len',    label: 'Length (full volume)', min: 0, max: 20,    unit: 's', digits: 2 },
     { key: 'vol',    label: 'Volume',  min: 0,    max: 1,    unit: '',  digits: 2 },
     { key: 'pitch',  label: 'Pitch (everything)', min: 0.25, max: 4, unit: 'x', digits: 2 },
   ]},
@@ -165,7 +165,7 @@ const GROUPS = [
     { key: 'vib',    label: 'Wobble depth', min: 0,    max: 4,    unit: 'st', digits: 2 },
     { key: 'vibRate',label: 'Wobble speed', min: 0.5,  max: 40,   unit: 'Hz', digits: 1 },
     { key: 'atk',    label: 'Attack',       min: 0.0005, max: 5,  shot: true, unit: 's', digits: 3 },
-    { key: 'dec',    label: 'Decay',        min: 0.005, max: 20,   shot: true, unit: 's', digits: 3 },
+    { key: 'dec',    label: 'Decay (fade, after Length)', min: 0.005, max: 20,   shot: true, unit: 's', digits: 3 },
   ]},
   { title: 'Noise', open: false, ntypes: true, items: [
     { key: 'noise',  label: 'Level',        min: 0,    max: 3,    unit: '',   digits: 2 },
@@ -175,7 +175,7 @@ const GROUPS = [
     { key: 'nQ',     label: 'Resonance',    min: 0.3,  max: 12,   unit: '', digits: 2 },
     { key: 'grain',  label: 'Grain (rougher noise)', min: 0, max: 1, unit: '', digits: 2 },
     { key: 'nAtk',   label: 'Attack',       min: 0.0005, max: 5,  shot: true, unit: 's', digits: 3 },
-    { key: 'nDec',   label: 'Decay',        min: 0.003, max: 20,   shot: true, unit: 's', digits: 3 },
+    { key: 'nDec',   label: 'Decay (fade, after Length)', min: 0.003, max: 20,   shot: true, unit: 's', digits: 3 },
   ]},
   { title: 'Repeat', open: false, items: [
     { key: 'reps',   label: 'Repeats',      min: 1,    max: 8,    step: 1, unit: '', digits: 0 },
@@ -233,7 +233,22 @@ const PRESETS = {
 };
 
 // ---------- The current settings and the undo list ----------
-let P = Object.assign({}, BASE, PRESETS.bump);
+// A sound's settings, ready to use: BASE filled in, and sounds made before the Decay became a tail
+// added after the Length (presets and old saved sounds, no `v: 2`) turned into the new meaning:
+// Length (full volume) 0, the Decay as long as the old fade took, never longer than the old Length.
+function sound(src) {
+  const p = Object.assign({}, BASE, src);
+  if (src.v !== 2) {
+    if (!p.loop) {
+      p.dec = Math.max(0.005, Math.min(p.len, 5 * p.dec));
+      p.nDec = Math.max(0.003, Math.min(p.len, 5 * p.nDec));
+      p.len = 0;
+    }
+    p.v = 2;
+  }
+  return p;
+}
+let P = sound(PRESETS.bump);
 let history = [];
 function remember() { history.push(JSON.stringify(P)); if (history.length > 60) history.shift(); }
 
@@ -261,8 +276,26 @@ function makeFilter() {
 // A value going from a to b, getting there with time constant tau (fast at first, slowing down).
 function glide(a, b, t, tau) { return b + (a - b) * Math.exp(-t / tau); }
 
-// A fade: rises over atk, then dies away with time constant dec.
-function envelope(t, atk, dec) { return t < atk ? t / atk : Math.exp(-(t - atk) / dec); }
+// A fade in three parts: it rises over atk, stays at full volume until `body` (the Length, or the
+// attack if that's longer), then fades out over `tail` (the Decay), reaching silence exactly at its end.
+// So Length 3 s + Decay 1 s = a 4 s sound: the Decay is added AFTER the Length, never cut by it.
+function envelope(t, atk, body, tail) {
+  if (t < atk) return t / atk;
+  if (t < body) return 1;
+  const x = (t - body) / tail;            // 0 → 1 over the decay
+  if (x >= 1) return 0;
+  return Math.exp(-5 * x) * (1 - x);      // dies away quickly at first, then softly to zero
+}
+// How long one hit lasts: the longest of the tone and the noise (each its Length + its Decay).
+function bodyOf(p, atk) { return Math.max(p.len, atk); }
+function hitLength(p) {
+  let n = 0;
+  if (p.tone > 0) n = Math.max(n, bodyOf(p, p.atk) + p.dec);
+  if (p.noise > 0) n = Math.max(n, bodyOf(p, p.nAtk) + p.nDec);
+  return Math.max(n, 0.01);
+}
+// The whole file's length (repeats included). Loops are exactly their Length.
+function totalLength(p) { return p.loop ? Math.max(p.len, 0.05) : hitLength(p) + p.gap * (p.reps - 1); }
 
 // One wave shape at a phase (0..1).
 function waveAt(shape, ph, harm) {
@@ -278,7 +311,8 @@ function waveAt(shape, ph, harm) {
 
 // ---------- One hit of the sound (the repeats add copies of it) ----------
 function renderHit(p, out, start, gain, pitchMul, rnd) {
-  const n = Math.floor(p.len * RATE);
+  const n = Math.floor(hitLength(p) * RATE);
+  const toneBody = bodyOf(p, p.atk), noiseBody = bodyOf(p, p.nAtk);
   const filt = makeFilter();
   let phase = 0, held = 0, holdLeft = 0;
   for (let i = 0; i < n && start + i < out.length; i++) {
@@ -290,14 +324,14 @@ function renderHit(p, out, start, gain, pitchMul, rnd) {
       if (p.jump !== 1 && t >= p.jumpAt) f *= p.jump;
       if (p.vib > 0) f *= Math.pow(2, p.vib / 12 * Math.sin(2 * Math.PI * p.vibRate * t));
       phase += f / RATE;
-      s += p.tone * waveAt(p.wave, phase, p.harm) * envelope(t, p.atk, p.dec);
+      s += p.tone * waveAt(p.wave, phase, p.harm) * envelope(t, p.atk, toneBody, p.dec);
     }
     // the noise (grain: each random value is held for a few samples, a rougher, lower hiss)
     if (p.noise > 0) {
       if (holdLeft <= 0) { held = rnd() * 2 - 1; holdLeft = 1 + Math.floor(p.grain * p.grain * 40); }
       holdLeft--;
       const fc = glide(p.nf0, p.nf1, t, p.nSlide) * p.pitch * pitchMul;
-      s += p.noise * filt(held, fc, p.nQ, p.nType) * envelope(t, p.nAtk, p.nDec);
+      s += p.noise * filt(held, fc, p.nQ, p.nType) * envelope(t, p.nAtk, noiseBody, p.nDec);
     }
     // a 5 ms fade at the very end, so it never stops with a click
     const left = (n - i) / RATE;
@@ -309,7 +343,7 @@ function renderHit(p, out, start, gain, pitchMul, rnd) {
 // ---------- The whole sound: hits, then the crunch ----------
 function render(p) {
   if (p.loop) return renderLoop(p);
-  const total = p.len + p.gap * (p.reps - 1);
+  const total = totalLength(p);
   const out = new Float32Array(Math.max(1, Math.floor(total * RATE)));
   const rnd = makeRandom(p.seed);
   let gain = 1, pm = 1;
@@ -338,6 +372,7 @@ function render(p) {
 function cycle(t, len) { return 0.5 - 0.5 * Math.cos(2 * Math.PI * t / len); }   // 0 → 1 → 0 over the loop
 
 function renderLoop(p) {
+  p = Object.assign({}, p, { len: Math.max(p.len, 0.05) });   // a loop needs some length
   const n = Math.max(2, Math.floor(p.len * RATE));
   const fade = Math.min(Math.floor(n / 3), Math.floor(0.25 * RATE));   // noise cross-fade, up to 0.25 s
   const vibCycles = Math.max(p.vib > 0 ? 1 : 0, Math.round(p.vibRate * p.len));   // whole wobbles per loop
@@ -465,6 +500,12 @@ function showValue(it) {
   const digits = fine && !it.step ? it.digits + 2 : it.digits;     // Fine mode shows two more decimals
   sl.val.textContent = P[it.key].toFixed(digits) + ' ' + it.unit;
   sl.input.style.setProperty('--fill', (toSlider(it, P[it.key]) / RES * 100) + '%');   // the inked part of the track
+  showTotal();
+}
+// Under Overall: how long the exported file will really be.
+function showTotal() {
+  const el = document.getElementById('total');
+  if (el) el.textContent = (P.loop ? 'Loop length: ' : 'Total length: ') + totalLength(P).toFixed(2) + ' s' + (P.loop ? '' : '  (Length + Decay' + (P.reps > 1 ? ' + repeats)' : ')'));
 }
 
 function buildControls() {
@@ -506,13 +547,14 @@ function buildControls() {
       d.appendChild(c);
       sliders[it.key] = { input: r, val: c.querySelector('label span:last-child'), it };
     }
+    if (grp.title === 'Overall') d.insertAdjacentHTML('beforeend', '<div class="hint" id="total"></div>');
     box.appendChild(d);
   }
   const pr = document.getElementById('presets');
   for (const name in PRESETS) {
     const b = document.createElement('button');
     b.textContent = name;
-    b.onclick = () => { remember(); P = Object.assign({}, BASE, PRESETS[name]); nameField.value = name + '_01'; refresh(); play(); };
+    b.onclick = () => { remember(); P = sound(PRESETS[name]); nameField.value = name + '_01'; refresh(); play(); };
     pr.appendChild(b);
   }
 }
@@ -565,7 +607,7 @@ function changed() { if (autoPlay) play(); else drawWave(render(P)); }
 function randomSound() {
   remember();
   const names = Object.keys(PRESETS);
-  P = Object.assign({}, BASE, PRESETS[names[Math.floor(Math.random() * names.length)]]);
+  P = sound(PRESETS[names[Math.floor(Math.random() * names.length)]]);
   mutateBy(0.5);
 }
 function mutateBy(amount) {
@@ -735,7 +777,7 @@ function showSaved() {
     row.children[1].textContent = n;
     row.children[1].onclick = () => tick.click();                      // tapping the name ticks it too
     const load = document.createElement('button'); load.textContent = 'Load';
-    load.onclick = () => { remember(); P = Object.assign({}, BASE, list[n]); nameField.value = n; refresh(); play(); };
+    load.onclick = () => { remember(); P = sound(list[n]); nameField.value = n; refresh(); play(); };
     const del = document.createElement('button'); del.textContent = 'X';
     del.onclick = () => { const l = savedList(); delete l[n]; localStorage.setItem('sfx.saved', JSON.stringify(l)); showSaved(); };
     row.appendChild(load); row.appendChild(del);
@@ -759,7 +801,7 @@ async function batchExport(kind) {
   const list = savedList(), names = [...ticked].filter(n => list[n]).sort();
   let done = 0; const problems = [];
   for (const n of names) {
-    const p = Object.assign({}, BASE, list[n]);
+    const p = sound(list[n]);
     say((kind === 'ship' ? 'Sending ' : 'Exporting ') + (done + 1) + ' of ' + names.length + ': ' + n + '…');
     await new Promise(r => setTimeout(r, 30));            // let the line above show before the work
     try {
